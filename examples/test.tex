@@ -1,0 +1,39 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[dutch]{babel}
+\usepackage{amsmath, amssymb}
+\usepackage{graphicx}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{hyperref}
+
+\title{Testdocument voor Folio}
+\author{Student}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\section{Inleiding}\label{sec:intro}
+Dit is een testdocument. Hier staat een fautt en nog een wrnog woord.
+Volgens \cite{knuth84} is \TeX{} geweldig, zie ook sectie~\ref{sec:wiskunde}.
+
+\section{Wiskunde}\label{sec:wiskunde}
+Inline wiskunde: $e^{i\pi} + 1 = 0$. Een vergelijking:
+\begin{equation}
+  \int_0^\infty e^{-x^2}\,\mathrm{d}x = \frac{\sqrt{\pi}}{2}
+  \label{eq:gauss}
+\end{equation}
+Zoals vergelijking~\eqref{eq:gauss} laat zien.
+
+\begin{itemize}
+  \item Eerste punt
+  \item Tweede punt
+\end{itemize}
+
+\input{chapters/extra}
+
+\bibliographystyle{plain}
+\bibliography{refs}
+
+\end{document}

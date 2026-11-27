@@ -1,0 +1,31 @@
+﻿[package]
+name = "folio"
+version = "0.5.0"
+edition = "2021"
+description = "A lightweight, modern LaTeX editor with live autocompile"
+
+[dependencies]
+eframe = { version = "0.37", default-features = false, features = ["default_fonts", "glow", "persistence", "clipboard", "links"] }
+egui = "0.37"
+epaint = { version = "0.37", features = ["monochrome_emoji_fonts"] }
+pdfium-render = { version = "0.9", default-features = false, features = ["thread_safe", "pdfium_latest"] }
+spellbook = "0.4"
+rfd = "0.18"
+serde = { version = "1", features = ["derive"] }
+toml = "0.9"
+directories = "6"
+regex = "1"
+ureq = { version = "3.5.2", default-features = false, features = ["native-tls", "json"] }
+zip = { version = "9.8.2", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+sha2 = "0.11.2"
+serde_json = "1.0.154"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
+
+[profile.dev.package."*"]
+opt-level = 2

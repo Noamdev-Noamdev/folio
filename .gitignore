@@ -1,0 +1,9 @@
+/target
+/dist
+.folio/
+examples/*.pdf
+# Release zips are attached to GitHub releases, not committed
+*.zip
+# Local Claude Code files
+CLAUDE.md
+.claude/
