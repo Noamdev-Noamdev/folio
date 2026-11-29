@@ -41,7 +41,7 @@ A fixed timer ("every n seconds") isn't a good fit: it compiles even when nothin
 1. **Compile 0.5 s after you stop typing** (debounce).
 2. **While typing continuously**, compile at most every **n = clamp(1.5 × last compile time, 1.5 s, 10 s)**. A short document (≈0.6 s per pass) refreshes every 1.5 s. A thesis that takes 4 s refreshes every 6 s, so your CPU never fills up.
 3. **Never two compiles at once.** If you type during a compile, exactly one follow-up runs afterwards.
-4. **Fast mode**: autocompile does a single pass, plus BibTeX/Biber and extra passes only when your citations or `.bib` changed. A full build (everything, always) runs on Ctrl+S or F5.
+4. **Fast mode**: autocompile does a single pass, plus BibTeX/Biber and extra passes only when your citations or `.bib` changed, and one extra pass when the table of contents or a list of figures/tables changed (a new heading or caption, also in an `\include`d or `\input` file). A full build (everything, always) runs on Ctrl+S or F5.
 5. **The last good PDF stays visible** while your document temporarily has an error (as in Gummi). The status bar turns orange and the error shows in the gutter.
 6. **No need to save**: unsaved buffers are written to `.folio/shadow/` and compiled via `TEXINPUTS`.
 

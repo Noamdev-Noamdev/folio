@@ -563,6 +563,23 @@ fn snapshot_aux(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     out
 }
 
+/// Files LaTeX reads at the start of a run and rewrites at its end (table of contents,
+/// lists of figures/tables; beamer navigation and hyperref bookmarks on full builds).
+/// LaTeX doesn't ask for a rerun when these change, so a new \section — also one in an
+/// \include'd or \input file — would only reach the table of contents a compile later.
+fn table_exts(full: bool) -> &'static [&'static str] {
+    if full {
+        &["toc", "lof", "lot", "nav", "snm", "out"]
+    } else {
+        &["toc", "lof", "lot"]
+    }
+}
+
+/// Contents of those files for this job name (None = file doesn't exist).
+fn table_files(build: &Path, stem: &str, exts: &[&str]) -> Vec<Option<Vec<u8>>> {
+    exts.iter().map(|ext| std::fs::read(build.join(format!("{stem}.{ext}"))).ok()).collect()
+}
+
 fn read_lossy(p: &Path) -> String {
     std::fs::read(p).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default()
 }
@@ -661,14 +678,22 @@ fn run_job(job: CompileJob, cancel: &AtomicBool) -> CompileOutcome {
             }
         }
     };
+    // Table of contents & co. as the next run will read them; a run that changes them
+    // means the PDF it produced still shows the old version.
+    let exts = table_exts(job.full);
+    let mut tables = table_files(&build, &stem, exts);
     let mut used_fmt = false;
-    let mut latex = || -> Result<bool, String> {
+    // One engine run; also says whether it changed those files.
+    let mut latex = || -> (Result<bool, String>, bool) {
         let (r, used) = tex.run(&mut fmt, &input, &restore);
         used_fmt |= used;
         restore(&r);
-        r
+        let now = table_files(&build, &stem, exts);
+        let changed = now != tables;
+        tables = now;
+        (r, changed)
     };
-    let mut result = latex();
+    let (mut result, mut tables_changed) = latex();
     steps.push(job.engine.label().to_string());
     let mut log = read_lossy(&log_path);
 
@@ -713,16 +738,24 @@ fn run_job(job: CompileJob, cancel: &AtomicBool) -> CompileOutcome {
     }
     let mut runs = 1;
     if bib_ran && !cancel.load(Ordering::Relaxed) {
-        result = latex();
+        (result, tables_changed) = latex();
         steps.push(job.engine.label().into());
         log = read_lossy(&log_path);
         runs += 1;
     }
-    // Reruns until cross-references are stable. Autocompile only does this after a
-    // bibliography run (to keep it fast); a full build always does.
-    let max_runs = if job.full { 5 } else if bib_ran { 3 } else { 1 };
-    while runs < max_runs && result.is_ok() && log_parser::needs_rerun(&log) {
-        result = latex();
+    // Reruns until cross-references are stable. Autocompile only follows the log's
+    // rerun requests after a bibliography run (to keep it fast); a full build always
+    // does. Both rerun when the table of contents (or a list of figures/tables) changed,
+    // which only happens when headings or captions change.
+    let max_runs = if job.full { 5 } else if bib_ran { 3 } else { 2 };
+    let follow_log = job.full || bib_ran;
+    loop {
+        let run_ok = if job.auto { matches!(result, Ok(true)) } else { result.is_ok() };
+        let wanted = tables_changed || (follow_log && log_parser::needs_rerun(&log));
+        if runs >= max_runs || !run_ok || !wanted || cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        (result, tables_changed) = latex();
         steps.push(job.engine.label().into());
         log = read_lossy(&log_path);
         runs += 1;
@@ -1075,6 +1108,54 @@ mod tests {
         // Next error compile uses the format directly.
         let out = run_job(auto_job(&root, vec![(root.clone(), broken)]), &cancel);
         assert!(out.summary.contains("voorgecompileerde preamble"), "{}", out.summary);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A new \section in a subdocument reaches the table of contents in the same compile,
+    /// for autocompile (also with an unsaved buffer) and full builds.
+    #[test]
+    fn toc_follows_new_section_in_subdocument() {
+        let _serial = serial();
+        if !has_tool("pdflatex") {
+            return;
+        }
+        let dir = tmpdir("toc-sub");
+        let root = dir.join("main.tex");
+        std::fs::create_dir_all(dir.join("chapters")).unwrap();
+        std::fs::write(&root, "\\documentclass{report}\n\\begin{document}\n\\tableofcontents\n\\include{chapters/one}\n\\input{chapters/two}\n\\end{document}\n").unwrap();
+        let one = dir.join("chapters/one.tex");
+        let two = dir.join("chapters/two.tex");
+        std::fs::write(&one, "\\chapter{Een}\nTekst.\n").unwrap();
+        std::fs::write(&two, "\\chapter{Twee}\nTekst.\n").unwrap();
+        let toc = || read_lossy(&dir.join(".folio/build/main.toc"));
+        let cancel = AtomicBool::new(false);
+
+        // First build: the .toc doesn't exist yet, the PDF still gets a filled-in TOC.
+        let out = run_job(auto_job(&root, vec![]), &cancel);
+        assert!(out.ok, "{:?}", out.problems);
+        assert_eq!(out.passes, 2, "{}", out.summary);
+        assert!(toc().contains("Een") && toc().contains("Twee"), "{}", toc());
+        // Nothing changed: one pass is enough.
+        let out = run_job(auto_job(&root, vec![]), &cancel);
+        assert_eq!(out.passes, 1, "{}", out.summary);
+
+        // New section in an \include'd file, unsaved: autocompile reruns once. The last
+        // pass didn't change the .toc any more, so the PDF shows what it contains.
+        let edited = "\\chapter{Een}\nTekst.\n\\section{Nieuwe sectie}\nMeer.\n".to_string();
+        let out = run_job(auto_job(&root, vec![(one.clone(), edited)]), &cancel);
+        assert!(out.ok, "{:?}", out.problems);
+        assert_eq!(out.passes, 2, "{}", out.summary);
+        assert!(toc().contains("Nieuwe sectie"), "{}", toc());
+
+        // Saved new section in an \input file, full build (Ctrl+S / F5).
+        std::fs::write(&two, "\\chapter{Twee}\nTekst.\n\\section{Nog een}\n").unwrap();
+        let full = |dirty| CompileJob { root: root.clone(), dirty, engine: Engine::PdfLatex, bib: bib::BibTool::Auto, full: true, auto: false, preview: None, use_format: true, warm: true };
+        let out = run_job(full(vec![]), &cancel);
+        assert!(out.ok, "{:?}", out.problems);
+        assert!(out.passes >= 2, "{}", out.summary);
+        assert!(toc().contains("Nog een") && !toc().contains("Nieuwe sectie"), "{}", toc());
+        let out = run_job(full(vec![]), &cancel);
+        assert_eq!(out.passes, 1, "{}", out.summary);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
