@@ -1,5 +1,4 @@
-## Folio 0.5.1
+## Folio 0.5.2
 
-- Fixed the table of contents not showing a new chapter or section until the next compile, also when it was added in a subdocument (`\include` or `\input`).
-- Fixed the same delay for the list of figures and list of tables after adding a caption.
-- Improved the first compile of a document with a table of contents: it is filled in right away.
+- Added bracket matching: with the cursor next to a brace, bracket or parenthesis, it lights up together with its partner.
+- Escaped braces such as `\{` and brackets inside comments are skipped, so the match is always the one LaTeX sees.

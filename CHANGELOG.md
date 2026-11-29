@@ -1,5 +1,10 @@
 # Changelog
 
+## Folio 0.5.2
+
+- Added bracket matching: with the cursor next to a brace, bracket or parenthesis, it lights up together with its partner.
+- Escaped braces such as `\{` and brackets inside comments are skipped, so the match is always the one LaTeX sees.
+
 ## Folio 0.5.1
 
 - Fixed the table of contents not showing a new chapter or section until the next compile, also when it was added in a subdocument (`\include` or `\input`).

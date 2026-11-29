@@ -10,6 +10,7 @@ A lightweight, modern LaTeX editor written in Rust (egui + pdfium), inspired by 
   - `\commands` with snippets and tab stops, e.g. `\frac` → `\frac{|}{}`, then Tab jumps to the next stop.
   - Environments, plus `\ref{`/`\eqref{` (your `\label`s), `\cite{` (keys from your `.bib`), `\usepackage{` and file names.
 - **Automatic closing**: `{ [ ( $` are closed automatically, and Enter after `\begin{x}` adds `\end{x}`.
+- **Bracket matching**: with the cursor next to `{ } [ ] ( )`, that bracket and its partner light up. Escaped braces (`\{`) and brackets in comments are skipped.
 - **Spell checking**: Dutch and English (Hunspell dictionaries). The language is detected from `\usepackage[dutch]{babel}`. Right-click a word for suggestions or *Add to dictionary*. LaTeX commands, math and `\cite`/`\ref` arguments are skipped.
 - **Built-in PDF viewer** with zoom, fit-to-width and previous/next page buttons. There's no flicker on reload: the old page stays visible until the new one is rendered.
 - **PDF follows your edits**: after a compile the PDF scrolls to the place you just changed, if it isn't visible yet (Settings → PDF).

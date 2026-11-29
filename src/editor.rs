@@ -110,6 +110,73 @@ fn char_at(text: &str, ci: usize) -> Option<char> {
     text.chars().nth(ci)
 }
 
+/// Bracket matching: the bracket right before the cursor (or else right after it) and
+/// its partner, as char indices `(at_cursor, partner)`. Brackets in `%` comments and
+/// escaped ones (`\{`, `\}`) don't count. Only the same kind is counted, so an
+/// interval like `[0,1)` or `\left[ … \right)` doesn't throw off the other kinds.
+pub fn matching_bracket(text: &str, cursor: usize) -> Option<(usize, usize)> {
+    /// How far to look (in chars) on either side of the cursor.
+    const WINDOW: usize = 20_000;
+    let start = cursor.saturating_sub(WINDOW);
+    let mut chars: Vec<char> = text.chars().skip(start).take(cursor - start + WINDOW).collect();
+    let mut base = start;
+    // Start at a line start, so comments on the first line are recognised.
+    if start > 0 {
+        if let Some(nl) = chars.iter().take(cursor - start).position(|&c| c == '\n') {
+            chars.drain(..=nl);
+            base += nl + 1;
+        }
+    }
+    let cur = cursor.checked_sub(base)?;
+    // Which chars are code (not escaped, not in a comment).
+    let mut code = vec![true; chars.len()];
+    let mut in_comment = false;
+    let mut backslashes = 0usize;
+    for (i, &c) in chars.iter().enumerate() {
+        if c == '\n' {
+            in_comment = false;
+            code[i] = false;
+            backslashes = 0;
+            continue;
+        }
+        let escaped = backslashes % 2 == 1;
+        if !in_comment && c == '%' && !escaped {
+            in_comment = true;
+        }
+        code[i] = !in_comment && !escaped;
+        backslashes = if c == '\\' { backslashes + 1 } else { 0 };
+    }
+    let pair = |c: char| match c {
+        '(' => Some((')', true)),
+        '[' => Some((']', true)),
+        '{' => Some(('}', true)),
+        ')' => Some(('(', false)),
+        ']' => Some(('[', false)),
+        '}' => Some(('{', false)),
+        _ => None,
+    };
+    let at = [cur.checked_sub(1), Some(cur)].into_iter().flatten().find(|&i| i < chars.len() && code[i] && pair(chars[i]).is_some())?;
+    let me = chars[at];
+    let (other, forward) = pair(me)?;
+    let mut depth = 0usize;
+    let mut step = |i: usize| -> Option<bool> {
+        if !code[i] {
+            return None;
+        }
+        if chars[i] == me {
+            depth += 1;
+        } else if chars[i] == other {
+            if depth == 0 {
+                return Some(true);
+            }
+            depth -= 1;
+        }
+        None
+    };
+    let found = if forward { (at + 1..chars.len()).find(|&i| step(i) == Some(true)) } else { (0..at).rev().find(|&i| step(i) == Some(true)) };
+    found.map(|i| (base + at, base + i))
+}
+
 /// Insert a snippet (with tab stops) replacing `range`.
 pub fn insert_snippet(doc: &mut Document, range: Range<usize>, src: &str) {
     let indent = indent_of_line_at(&doc.text, range.start);
@@ -373,6 +440,22 @@ impl Editor {
                             ctx.request_repaint();
                         } else {
                             doc.flash_line = None;
+                        }
+                    }
+                    // Bracket next to the cursor and its partner.
+                    if (resp.has_focus() || has_focus) && doc.selection.is_empty() {
+                        if let Some((a, b)) = matching_bracket(&doc.text, doc.cursor) {
+                            for ci in [a, b] {
+                                if !visible(&(ci..ci + 1)) {
+                                    continue;
+                                }
+                                let r0 = galley.pos_from_cursor(CCursor::new(ci)).translate(gpos.to_vec2());
+                                let r1 = galley.pos_from_cursor(CCursor::new(ci + 1)).translate(gpos.to_vec2());
+                                let x1 = if (r0.min.y - r1.min.y).abs() < 1.0 && r1.min.x > r0.min.x { r1.min.x } else { r0.min.x + char_w };
+                                let rect = Rect::from_x_y_ranges(r0.min.x - 0.5..=x1 + 0.5, r0.y_range());
+                                bg.push(Shape::rect_filled(rect, 2.0, ec.pal.accent.gamma_multiply(0.22)));
+                                bg.push(Shape::rect_stroke(rect, 2.0, egui::Stroke::new(1.0, ec.pal.accent.gamma_multiply(0.8)), egui::StrokeKind::Inside));
+                            }
                         }
                     }
                     for (mi, m) in ec.find_matches.iter().enumerate() {
@@ -882,6 +965,44 @@ mod tests {
         assert_eq!(begin_env_at_end("\\begin{figure}[htbp]"), Some("figure".into()));
         assert_eq!(begin_env_at_end("\\begin{tabular}{cc}"), Some("tabular".into()));
         assert_eq!(begin_env_at_end("\\begin{x} text"), None);
+    }
+
+    #[test]
+    fn bracket_matching() {
+        let t = "\\frac{a}{b(c)}";
+        // Cursor right after `{` (index 5) or right before it.
+        assert_eq!(matching_bracket(t, 6), Some((5, 7)));
+        assert_eq!(matching_bracket(t, 5), Some((5, 7)));
+        // After a closing brace: back to its partner, nested ones skipped.
+        assert_eq!(matching_bracket(t, 14), Some((13, 8)));
+        assert_eq!(matching_bracket(t, 11), Some((10, 12)));
+        // Bracket before the cursor wins over the one after it.
+        assert_eq!(matching_bracket(t, 8), Some((7, 5)));
+        // Not next to a bracket.
+        assert_eq!(matching_bracket(t, 2), None);
+        // Escaped braces and comments are ignored; `\\{` is a line break + a real brace.
+        let t = "{ \\} % }\n}";
+        assert_eq!(matching_bracket(t, 1), Some((0, 9)));
+        assert_eq!(matching_bracket(t, 4), None);
+        assert_eq!(matching_bracket("\\\\{x}", 3), Some((2, 4)));
+        // Only the same kind counts: `[0,1)` doesn't break the braces around it.
+        let t = "{[0,1)}";
+        assert_eq!(matching_bracket(t, 1), Some((0, 6)));
+        assert_eq!(matching_bracket(t, 2), None); // `[` without `]`
+        // Unmatched: nothing.
+        assert_eq!(matching_bracket("{ a", 1), None);
+        // Multi-byte text before the brackets: char indices.
+        let t = "é ü {x}";
+        assert_eq!(matching_bracket(t, 5), Some((4, 6)));
+        // Far apart and with a long text before (window starts mid-text at a line start).
+        let mut long = "% {\n".repeat(10_000);
+        let open = long.chars().count();
+        long.push_str("{\n");
+        long.push_str(&"x\n".repeat(5_000));
+        long.push('}');
+        let close = long.chars().count() - 1;
+        assert_eq!(matching_bracket(&long, open + 1), Some((open, close)));
+        assert_eq!(matching_bracket(&long, close + 1), Some((close, open)));
     }
 
     #[test]
